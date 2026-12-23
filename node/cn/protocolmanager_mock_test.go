@@ -12,6 +12,7 @@ import (
 	common "github.com/kaiachain/kaia/common"
 	auction "github.com/kaiachain/kaia/kaiax/auction"
 	staking "github.com/kaiachain/kaia/kaiax/staking"
+	vrank "github.com/kaiachain/kaia/kaiax/vrank"
 	p2p "github.com/kaiachain/kaia/networks/p2p"
 )
 
@@ -130,6 +131,18 @@ func (mr *MockBackendProtocolManagerMockRecorder) RegisterStakingModule(arg0 int
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RegisterStakingModule", reflect.TypeOf((*MockBackendProtocolManager)(nil).RegisterStakingModule), arg0)
 }
 
+// RegisterVRankModule mocks base method.
+func (m *MockBackendProtocolManager) RegisterVRankModule(arg0 vrank.VRankModule) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "RegisterVRankModule", arg0)
+}
+
+// RegisterVRankModule indicates an expected call of RegisterVRankModule.
+func (mr *MockBackendProtocolManagerMockRecorder) RegisterVRankModule(arg0 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RegisterVRankModule", reflect.TypeOf((*MockBackendProtocolManager)(nil).RegisterVRankModule), arg0)
+}
+
 // SetAcceptTxs mocks base method.
 func (m *MockBackendProtocolManager) SetAcceptTxs() {
 	m.ctrl.T.Helper()
@@ -140,6 +153,18 @@ func (m *MockBackendProtocolManager) SetAcceptTxs() {
 func (mr *MockBackendProtocolManagerMockRecorder) SetAcceptTxs() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetAcceptTxs", reflect.TypeOf((*MockBackendProtocolManager)(nil).SetAcceptTxs))
+}
+
+// SetOutsideCNMesh mocks base method.
+func (m *MockBackendProtocolManager) SetOutsideCNMesh(arg0 bool) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetOutsideCNMesh", arg0)
+}
+
+// SetOutsideCNMesh indicates an expected call of SetOutsideCNMesh.
+func (mr *MockBackendProtocolManagerMockRecorder) SetOutsideCNMesh(arg0 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetOutsideCNMesh", reflect.TypeOf((*MockBackendProtocolManager)(nil).SetOutsideCNMesh), arg0)
 }
 
 // SetSyncStop mocks base method.

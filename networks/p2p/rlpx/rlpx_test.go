@@ -25,6 +25,8 @@ package rlpx
 import (
 	"bytes"
 	"crypto/ecdsa"
+	crand "crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -33,13 +35,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/davecgh/go-spew/spew"
+	"github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
 	"github.com/kaiachain/kaia/crypto/ecies"
 	"github.com/kaiachain/kaia/networks/p2p/simulations/pipes"
 	"github.com/kaiachain/kaia/rlp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type message struct {
@@ -52,6 +57,29 @@ func TestHandshake(t *testing.T) {
 	p1, p2 := createPeers(t)
 	p1.Close()
 	p2.Close()
+}
+
+func TestConnTypeHandshakePreservesFollowingBytes(t *testing.T) {
+	local, remote := net.Pipe()
+	defer local.Close()
+	require.NoError(t, local.SetDeadline(time.Now().Add(5*time.Second)))
+
+	following := []byte{0x01, 0x02, 0x03}
+	go func() {
+		defer remote.Close()
+		if _, err := io.CopyN(io.Discard, remote, 1); err != nil {
+			return
+		}
+		// Put the role and the start of the next handshake in the same write.
+		remote.Write(append([]byte{byte(common.PROXYNODE)}, following...))
+	}()
+
+	peerType, err := NewConn(local, nil).ConnTypeHandshake(common.CONSENSUSNODE)
+	require.NoError(t, err)
+	require.Equal(t, common.PROXYNODE, peerType)
+	remaining, err := io.ReadAll(local)
+	require.NoError(t, err)
+	require.Equal(t, following, remaining)
 }
 
 // This test checks that messages can be sent and received through WriteMsg/ReadMsg.
@@ -153,7 +181,7 @@ func TestFrameReadWrite(t *testing.T) {
 	}
 
 	// Check readFrame on the test vector.
-	content, err := h.readFrame(bytes.NewReader(golden))
+	content, err := h.readFrame(bytes.NewReader(golden), 0)
 	if err != nil {
 		t.Fatalf("ReadMsg error: %v", err)
 	}
@@ -161,6 +189,26 @@ func TestFrameReadWrite(t *testing.T) {
 	if !bytes.Equal(content, wantContent) {
 		t.Errorf("frame content mismatch:\ngot  %x\nwant %x", content, wantContent)
 	}
+}
+
+func TestFrameReadLimit(t *testing.T) {
+	conn := NewConn(nil, nil)
+	hash := fakeHash(bytes.Repeat([]byte{1}, 32))
+	conn.InitWithSecrets(Secrets{
+		AES:        crypto.Keccak256(),
+		MAC:        crypto.Keccak256(),
+		IngressMAC: hash,
+		EgressMAC:  hash,
+	})
+	h := conn.session
+
+	buf := new(bytes.Buffer)
+	if err := h.writeFrame(buf, 0, make([]byte, 2048)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.readFrame(bytes.NewReader(buf.Bytes()), 2048)
+	assert.ErrorIs(t, err, errFrameTooLarge)
+	assert.LessOrEqual(t, cap(h.rbuf.data), 32)
 }
 
 type fakeHash []byte
@@ -370,6 +418,59 @@ func TestHandshakeForwardCompatibility(t *testing.T) {
 	if !bytes.Equal(fooIngressHash, wantFooIngressHash) {
 		t.Errorf("ingress-mac('foo') mismatch:\ngot %x\nwant %x", fooIngressHash, wantFooIngressHash)
 	}
+}
+
+// TestHandshakeMsgSizeLimit checks that an encrypted handshake message (auth or ack)
+// larger than maxHandshakeMsgSize is rejected on its size prefix, before the body is
+// read or decrypted. The remote side is not authenticated yet when it sends this message.
+// The limit is ported from https://github.com/ethereum/go-ethereum/pull/30029.
+func TestHandshakeMsgSizeLimit(t *testing.T) {
+	// sealAuth returns a well-formed EIP-8 auth packet for keyB,
+	// zero-padded so that its size prefix equals size.
+	sealAuth := func(size int) []byte {
+		plain, err := rlp.EncodeToBytes(&authMsgV4{Version: 4})
+		require.NoError(t, err)
+		plain = append(plain, make([]byte, size-eciesOverhead-len(plain))...)
+		prefix := binary.BigEndian.AppendUint16(nil, uint16(size))
+		enc, err := ecies.Encrypt(crand.Reader, ecies.ImportECDSAPublic(&keyB.PublicKey), plain, nil, prefix)
+		require.NoError(t, err)
+		return append(prefix, enc...)
+	}
+
+	t.Run("at limit", func(t *testing.T) {
+		var (
+			h   handshakeState
+			msg = new(authMsgV4)
+		)
+		_, err := h.readMsg(msg, keyB, bytes.NewReader(sealAuth(maxHandshakeMsgSize)))
+		require.NoError(t, err)
+		assert.Equal(t, uint(4), msg.Version)
+	})
+
+	// The packet is well-formed, so without the limit it is read, decrypted and decoded.
+	t.Run("over limit", func(t *testing.T) {
+		var (
+			h      handshakeState
+			msg    = new(authMsgV4)
+			packet = sealAuth(maxHandshakeMsgSize + 1)
+		)
+		_, err := h.readMsg(msg, keyB, bytes.NewReader(packet))
+		assert.ErrorIs(t, err, errHandshakeMsgTooLarge)
+		assert.Zero(t, msg.Version, "message was decrypted")
+		assert.Less(t, cap(h.rbuf.data), len(packet), "read buffer grew to the message size")
+	})
+
+	// The listening side fails on the size prefix alone. It does not wait for the body.
+	t.Run("recipient handshake", func(t *testing.T) {
+		local, remote := net.Pipe()
+		defer local.Close()
+		defer remote.Close()
+		local.SetDeadline(time.Now().Add(time.Second))
+		go remote.Write([]byte{0xff, 0xff})
+
+		_, err := NewConn(local, nil).Handshake(keyB)
+		assert.ErrorIs(t, err, errHandshakeMsgTooLarge)
+	})
 }
 
 func BenchmarkHandshakeRead(b *testing.B) {

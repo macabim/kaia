@@ -8,7 +8,8 @@ import (
 type GovModule interface {
 	kaiax.BaseModule
 	kaiax.JsonRpcModule
-	kaiax.ConsensusModule
+	kaiax.HeaderModule
+	kaiax.ProposalHeaderModule
 	kaiax.ExecutionModule
 	kaiax.RewindableModule
 
