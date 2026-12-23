@@ -10,7 +10,8 @@ This extension preserves Kaia account keys, fee delegation, signatures, and nonc
 Other call fields do not change that signed transaction. A missing pool transaction fails the request.
 Use ordinary Ethereum call fields for an unsigned backrun.
 
-The endpoint applies next-block rules, governance base fee, and parent-hash storage initialization.
+The endpoint applies next-block rules, governance base fee, and the state changes that precede the first transaction.
+After the Permissionless hardfork, these changes include validator transitions.
 It estimates timestamp as parent timestamp plus one second and retains the parent proposer and randomness.
 Do not use it to predict contracts that depend on an unknown next proposer, randomness, or exact timestamp.
 

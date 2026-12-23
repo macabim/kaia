@@ -8,8 +8,6 @@ import (
 
 	"github.com/kaiachain/kaia/blockchain/state"
 	"github.com/kaiachain/kaia/blockchain/types"
-	"github.com/kaiachain/kaia/consensus/misc"
-	"github.com/kaiachain/kaia/consensus/misc/eip4844"
 )
 
 // PrepareSimulation constructs the next execution header without signing or changing consensus state.
@@ -21,13 +19,18 @@ func (b *CNAPIBackend) PrepareSimulation(parent *types.Header, st *state.StateDB
 	header.GasUsed = 0
 	if b.ChainConfig().IsMagmaForkEnabled(header.Number) {
 		pset := b.cn.govModule.GetParamSet(header.Number.Uint64())
-		header.BaseFee = misc.NextMagmaBlockBaseFee(parent, pset.ToKip71Config())
+		header.BaseFee = pset.ToKip71Config().NextMagmaBlockBaseFee(parent.Number, parent.BaseFee, parent.GasUsed)
 	}
 	if b.ChainConfig().IsOsakaForkEnabled(header.Number) {
-		excess := eip4844.CalcExcessBlobGas(b.ChainConfig(), parent, header.Number)
+		var excess uint64
+		if blob := b.ChainConfig().LatestBlobConfig(header.Number); blob != nil && b.ChainConfig().IsOsakaForkEnabled(parent.Number) {
+			excess = blob.CalcExcessBlobGas(parent.ExcessBlobGas, parent.BlobGasUsed)
+		}
 		header.ExcessBlobGas = &excess
 		header.BlobGasUsed = new(uint64)
 	}
-	b.cn.engine.Initialize(b.cn.blockchain, header, st)
+	if err := b.cn.blockchain.Processor().InitializeState(header, st); err != nil {
+		return nil, err
+	}
 	return header, st.Error()
 }
